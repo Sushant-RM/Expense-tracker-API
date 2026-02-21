@@ -1,0 +1,10 @@
+# Binaries
+*.exe
+*.out
+*.test
+
+# Database files
+*.db
+
+# Logs
+*.log

@@ -2,42 +2,32 @@ package handlers
 
 import (
 	"encoding/json"
-	"expense-tracker-api/internal/services"
 	"net/http"
+
+	"expense-tracker-api/internal/models"
+	"expense-tracker-api/internal/services"
+	"expense-tracker-api/internal/utils"
 )
 
 func GetExpenses(w http.ResponseWriter, r *http.Request) {
 	expenses, err := services.GetAllExpenses()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		utils.JSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(expenses)
+	utils.JSONOK(w, expenses)
 }
 
 func CreateExpense(w http.ResponseWriter, r *http.Request) {
-	var e services.Expense
+	var e models.Expense
 	if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		utils.JSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
 	id, err := services.CreateExpense(e)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		utils.JSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Expense created successfully",
-		"id":      id,
-	})
-}
-
-func HealthCheck(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("API is up and running!"))
+	utils.JSONCreated(w, map[string]interface{}{"message": "Expense created successfully", "id": id})
 }

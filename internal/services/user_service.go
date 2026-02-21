@@ -2,15 +2,10 @@ package services
 
 import (
 	"expense-tracker-api/internal/database"
+	"expense-tracker-api/internal/models"
 )
 
-type User struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email,omitempty"`
-}
-
-func CreateUser(u User) (int64, error) {
+func CreateUser(u models.User) (int64, error) {
 	result, err := database.DB.Exec("INSERT INTO users (name, email) VALUES (?, ?)", u.Name, u.Email)
 	if err != nil {
 		return 0, err
@@ -18,16 +13,16 @@ func CreateUser(u User) (int64, error) {
 	return result.LastInsertId()
 }
 
-func GetAllUsers() ([]User, error) {
+func GetAllUsers() ([]models.User, error) {
 	rows, err := database.DB.Query("SELECT id, name, email FROM users")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	users := []User{}
+	users := []models.User{}
 	for rows.Next() {
-		var u User
+		var u models.User
 		if err := rows.Scan(&u.ID, &u.Name, &u.Email); err != nil {
 			return nil, err
 		}
@@ -36,7 +31,7 @@ func GetAllUsers() ([]User, error) {
 	return users, nil
 }
 
-func UpdateUser(u User) error {
+func UpdateUser(u models.User) error {
 	_, err := database.DB.Exec("UPDATE users SET name = ?, email = ? WHERE id = ?", u.Name, u.Email, u.ID)
 	return err
 }

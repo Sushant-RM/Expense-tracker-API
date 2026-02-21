@@ -49,7 +49,7 @@ func createTables() {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			group_id INTEGER,
 			payer_id INTEGER,
-			amount REAL NOT NULL,
+			amount INTEGER NOT NULL,
 			description TEXT NOT NULL,
 			date TEXT NOT NULL,
 			FOREIGN KEY (group_id) REFERENCES groups(id),
@@ -58,7 +58,7 @@ func createTables() {
 		`CREATE TABLE IF NOT EXISTS expense_splits (
 			expense_id INTEGER,
 			user_id INTEGER,
-			amount REAL NOT NULL,
+			amount INTEGER NOT NULL,
 			PRIMARY KEY (expense_id, user_id),
 			FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

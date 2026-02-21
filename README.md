@@ -1,103 +1,228 @@
 # Expense Tracker API
 
-A lightweight, high-performance Go REST API designed for tracking shared group expenses and calculating optimized debt settlements.
-
-## 🚀 Overview
-The **Expense Tracker API** enables users to organize group-based finances, record multi-party expenses with custom splits, and resolve debts using a greedy settlement algorithm. The project is built with a focus on **portability (CGO-free)** and **clean architecture**, making it easy to deploy and maintain.
+A Go REST API for tracking shared group expenses and resolving debts through a deterministic settlement algorithm. Built for correctness and clarity over complexity.
 
 ---
 
-## 🏗 System Architecture
-The project follows a modular, layered architecture to maintain a strict separation of concerns:
+## Overview
 
--   **Router (`main.go`)**: Entry point for initializing dependencies and mapping RESTful routes using `gorilla/mux`.
--   **Handlers (`internal/handlers/`)**: Responsible for HTTP request parsing, input validation, and JSON response normalization.
--   **Services (`internal/services/`)**: The core business logic layer. Contains data models and the settlement engine, decoupled from transport concerns.
--   **Database (`internal/database/`)**: Manages SQLite connections and schema auto-migrations using a pure Go driver (`modernc.org/sqlite`).
+This API allows users to:
+- Create named groups with registered members
+- Record expenses with arbitrary split configurations
+- Query net balances per group member
+- Compute a minimal set of settlement transactions
 
-This layered structure ensures that core business rules (like settlement logic) are independent of the interface (HTTP), facilitating testability and future optimizations.
-
----
-
-## 📊 Database Schema
-The persistence layer uses a normalized SQLite schema:
-- **`users`**: Individual participant profiles (`id`, `name`, `email`).
-- **`groups`**: Logical containers for memberships and transactions (`id`, `name`).
-- **`group_members`**: Link table for the many-to-many relationship between users and groups.
-- **`expenses`**: Records of individual payments within a group (`payer_id`, `amount`, `description`).
-- **`expense_splits`**: Granular records of debt shares associated with each expense.
+All monetary values are stored as **integer cents** internally to avoid floating-point accumulation errors. The public API accepts and returns decimal dollar amounts.
 
 ---
 
-## 🛣 API Documentation
+## Architecture
 
-### Users & Groups
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| **POST** | `/users` | Create a new user record. |
-| **GET** | `/users` | Retrieve all registered users. |
-| **PUT** | `/users/{id}` | Update existing user details (e.g., name). |
-| **POST** | `/groups` | Initialize a new expense group. |
-| **GET** | `/groups` | List all active groups. |
-| **POST** | `/groups/{id}/members` | Add a specific user to a group. |
+The project follows a layered architecture with strict separation of concerns:
 
-### Expenses & Settlements
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| **POST** | `/expenses` | Record a new expense with a nested `splits` array. |
-| **GET** | `/expenses` | List all expense records. |
-| **GET** | `/groups/{id}/settlement` | Generate a list of transactions to resolve all group debts. |
-
----
-
-## 🧮 Settlement Logic
-The debt resolution engine employs a **Greedy Algorithm** to minimize the number of transactions:
-
-1.  **Net Balance**: Calculates `(Total Paid) - (Total Share)` for every member in the group.
-2.  **Matching**: Segregates users into **Debtors** and **Creditors**.
-3.  **Optimization**: Progressively matches the largest debtor with the largest creditor to generate optimal transactions until all balances are resolved.
-
-### Algorithmic Complexity
--   **Time**: **O(n²)** worst-case in the current implementation (can be optimized to O(n log n) with a Priority Queue).
--   **Space**: **O(n)** to track transient balances, where `n` is the number of group members.
-
----
-
-## 💰 Money Precision
-This implementation uses **`float64`** for representing currency. 
-
-> [!CAUTION]
-> In production environments, floating-point arithmetic can introduce rounding errors over time. It is recommended to use **fixed-point arithmetic** or store values as **integer cents** (e.g., $1.00 = 100) for absolute financial accuracy.
-
----
-
-## 🧪 Quick Start & Testing
-
-### 1. Installation
-```powershell
-# Configure Portable Go SDK
-$env:GOROOT = "d:\GoLang\go_sdk"
-$env:Path += ";d:\GoLang\go_sdk\bin"
-
-# Initialize dependencies & run
-go mod tidy
-go run main.go
+```
+cmd/server/main.go         ← Entry point: dependency initialization and routing only
+internal/
+  models/models.go         ← Shared data structs (no logic)
+  database/database.go     ← SQLite connection and schema initialization
+  services/                ← Business logic layer (no HTTP concerns)
+    user_service.go
+    group_service.go        ← Includes balance calculation and group validation
+    expense_service.go      ← Includes validation, transaction, and settlement logic
+  handlers/                ← HTTP layer (parse → delegate → respond)
+    user_handler.go
+    group_handler.go
+    expense_handler.go
+  utils/response.go        ← Shared JSON response helpers
 ```
 
-### 2. Manual Verification (PowerShell)
+No dependency injection framework or interface abstractions are used. The codebase is intentionally straightforward.
+
+---
+
+## Database Schema
+
+| Table | Key Columns | Notes |
+| :--- | :--- | :--- |
+| `users` | `id`, `name`, `email` | `email` is optional |
+| `groups` | `id`, `name` | |
+| `group_members` | `group_id`, `user_id` | Composite PK, FK cascade on delete |
+| `expenses` | `id`, `group_id`, `payer_id`, `amount` (INTEGER), `description`, `date` | Amount stored in cents |
+| `expense_splits` | `expense_id`, `user_id`, `amount` (INTEGER) | Amount stored in cents |
+
+SQLite with foreign key enforcement enabled (`PRAGMA foreign_keys = ON`).
+
+---
+
+## API Reference
+
+### Users
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| POST | `/users` | Create a user |
+| GET | `/users` | List all users |
+| PUT | `/users/{id}` | Update user name/email |
+
+### Groups
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| POST | `/groups` | Create a group |
+| GET | `/groups` | List all groups |
+| POST | `/groups/{id}/members` | Add a user to a group |
+| GET | `/groups/{id}/balances` | Get net balance per member |
+| GET | `/groups/{id}/settlement` | Get minimal settlement transactions |
+
+### Expenses
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| POST | `/expenses` | Create an expense with splits |
+| GET | `/expenses` | List all expenses |
+
+#### Expense Creation Payload
+
+```json
+{
+  "group_id": 1,
+  "payer_id": 1,
+  "amount": 90.00,
+  "description": "Dinner",
+  "date": "2026-02-21",
+  "splits": [
+    { "user_id": 1, "amount": 30.00 },
+    { "user_id": 2, "amount": 30.00 },
+    { "user_id": 3, "amount": 30.00 }
+  ]
+}
+```
+
+All error responses conform to `{"error": "descriptive message"}` with an appropriate HTTP status code.
+
+---
+
+## Consistency Guarantees
+
+### Atomic Expense Writes
+Expense creation uses a `database/sql` transaction. The main expense record and all associated split records are either committed together or rolled back entirely. This prevents partial writes where an expense exists without splits.
+
+```go
+tx, _ := db.Begin()
+defer tx.Rollback()       // no-op if Commit() succeeds
+tx.Exec(insertExpense)
+for _, split := range splits {
+    tx.Exec(insertSplit)
+}
+tx.Commit()
+```
+
+### Validation Before Persistence
+The following validations are enforced **before** the transaction is opened:
+1. Total expense amount must be greater than zero.
+2. Payer must be a registered member of the group.
+3. All split recipients must be registered members of the group.
+4. No individual split amount may be negative.
+5. The sum of all split amounts must equal the total expense amount (within a 1-cent epsilon for float input).
+
+### Settlement as Derived State
+Settlement transactions are **not stored**. They are computed on-demand from the current state of `expenses` and `expense_splits`. This avoids synchronization issues between stored state and derived results. Settlement is pure read + compute.
+
+---
+
+## Settlement Algorithm
+
+The settlement algorithm resolves group balances with the minimum number of transactions using a greedy approach.
+
+**Steps:**
+1. Compute `net_balance = total_paid − total_share` for each user. All values are in integer cents.
+2. Separate users into **creditors** (balance > 1 cent) and **debtors** (balance < −1 cent).
+3. Sort creditors descending by balance; sort debtors ascending (most negative first). Name is used as a tie-breaker for determinism.
+4. Greedily match the largest debtor with the largest creditor. Record a transaction for `min(|debtor_balance|, creditor_balance)`. Advance the pointer when a balance is resolved.
+
+**Complexity:**
+- **Time**: O(E + S + n log n) — where E is expenses, S is splits, n is members.
+- **Space**: O(n) for balance tracking.
+
+The algorithm produces a stable, deterministic output for any given set of inputs.
+
+---
+
+## Design Trade-offs
+
+### Why SQLite?
+SQLite was chosen for its zero-configuration setup and portability. It is appropriate for single-process, single-writer workloads. For concurrent write-heavy workloads, a migration to PostgreSQL is straightforward (the queries use standard SQL; only the driver and DSN change).
+
+### Float64 for API Input
+The public API accepts `float64` amounts (e.g., `30.50`) for ergonomics. Internally, all values are converted to `int64` cents using `math.Round(amount * 100)` **before** any persistence or arithmetic. This eliminates floating-point accumulation errors during aggregation. The 1-cent epsilon in split validation accounts for the inherent imprecision of the input conversion.
+
+> **Note:** If the input currency has sub-cent precision requirements (e.g., certain foreign exchange scenarios), the conversion factor would need to change (e.g., mill-based integer storage).
+
+### Greedy Algorithm vs. Graph Algorithms
+The greedy two-pointer settlement is O(n log n) and minimizes the number of transactions for well-structured inputs. More complex graph-based algorithms (e.g., min-cost flow) can produce fewer transactions in degenerate cases but are significantly harder to reason about and maintain. For group sizes typical in expense-splitting applications (< 50 members), the greedy approach is both correct and sufficient.
+
+---
+
+## Assumptions & Constraints
+
+- A user must be added as a member of a group before they can appear as a payer or split recipient.
+- Split amounts are accepted as positive decimal dollars; the API does not support negative splits (e.g., credits within a split).
+- All expense amounts and splits are assumed to be in the same implicit currency; multi-currency is not supported.
+- The server is single-process; SQLite's write serialization is sufficient given that constraint.
+- There is no authentication or authorization layer. All endpoints are unauthenticated.
+
+---
+
+## Scalability Considerations
+
+The current implementation is suitable for development, testing, and small-scale deployments. For production use, the following changes would be necessary:
+
+| Concern | Current State | Recommended Path |
+| :--- | :--- | :--- |
+| **Database** | SQLite (single-writer) | Migrate to PostgreSQL; driver and DSN change only |
+| **Indexes** | None beyond PKs | Add indexes on `expenses.group_id` and `expense_splits.expense_id` |
+| **Authentication** | None | Add JWT middleware or an API gateway |
+| **Currency precision** | Int64 cents | Already in place; extend to mills if needed |
+| **Concurrency** | Single Go process | Stateless handlers; scales horizontally with PG |
+
+---
+
+## Setup
+
 ```powershell
-# Create localized test users
+# Set portable Go SDK (if not globally installed)
+$env:GOROOT = "d:\GoLang\go_sdk"
+$env:Path  += ";d:\GoLang\go_sdk\bin"
+
+# Install dependencies
+go mod tidy
+
+# Run the server (entry point is cmd/server)
+go run ./cmd/server/
+```
+
+Server starts on `http://localhost:8080`.
+
+---
+
+## Quick Test Sequence
+
+```powershell
+# Create users
 curl.exe -X POST http://localhost:8080/users -H "Content-Type: application/json" -d '{\"name\": \"Aarav\"}'
 curl.exe -X POST http://localhost:8080/users -H "Content-Type: application/json" -d '{\"name\": \"Vihaan\"}'
+curl.exe -X POST http://localhost:8080/users -H "Content-Type: application/json" -d '{\"name\": \"Ishani\"}'
 
-# Create a group and add members (Alice is User 1, Bob is User 2)
-curl.exe -X POST http://localhost:8080/groups -H "Content-Type: application/json" -d '{\"name\": \"Travel\"}'
+# Create group and add members
+curl.exe -X POST http://localhost:8080/groups -H "Content-Type: application/json" -d '{\"name\": \"Trip\"}'
 curl.exe -X POST http://localhost:8080/groups/1/members -H "Content-Type: application/json" -d '{\"user_id\": 1}'
 curl.exe -X POST http://localhost:8080/groups/1/members -H "Content-Type: application/json" -d '{\"user_id\": 2}'
+curl.exe -X POST http://localhost:8080/groups/1/members -H "Content-Type: application/json" -d '{\"user_id\": 3}'
 
-# Record a split expense (Aarav paid $50, shared equally with Vihaan)
-curl.exe -X POST http://localhost:8080/expenses -H "Content-Type: application/json" -d '{\"group_id\": 1, \"payer_id\": 1, \"amount\": 50, \"description\": \"Dinner\", \"date\": \"2026-02-21\", \"splits\": [{\"user_id\": 1, \"amount\": 25}, {\"user_id\": 2, \"amount\": 25}]}'
+# Record an expense (Aarav paid $90, split equally)
+curl.exe -X POST http://localhost:8080/expenses -H "Content-Type: application/json" -d '{\"group_id\": 1, \"payer_id\": 1, \"amount\": 90, \"description\": \"Hotel\", \"date\": \"2026-02-21\", \"splits\": [{\"user_id\": 1, \"amount\": 30}, {\"user_id\": 2, \"amount\": 30}, {\"user_id\": 3, \"amount\": 30}]}'
 
-# Get Settlement Result
+# Query balances and settlement
+curl.exe http://localhost:8080/groups/1/balances
 curl.exe http://localhost:8080/groups/1/settlement
 ```
